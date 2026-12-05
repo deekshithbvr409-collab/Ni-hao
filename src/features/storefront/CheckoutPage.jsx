@@ -1,0 +1,673 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CreditCard,
+  MapPin,
+  Minus,
+  Plus,
+  ShieldCheck,
+  Tag,
+  Trash2,
+} from "lucide-react";
+import { Badge, statusToBadgeVariant } from "@/components/common/Badge";
+import { Button } from "@/components/common/Button";
+import { StatePanel } from "@/components/common/StatePanel";
+import { CheckboxInput, SelectInput, TextArea, TextInput } from "@/components/forms/FormField";
+import { useCart } from "@/context/CartContext";
+import { useAuth } from "@/features/authentication/AuthContext";
+import { formatInr } from "@/lib/utilities/format";
+import { validateAddressInput } from "@/lib/validation/validators";
+import {
+  fetchCustomerAddresses,
+  saveCustomerAddress,
+} from "@/services/customerAuthService";
+import { validatePromoCodeForSubtotal } from "@/services/customerPortalService";
+import {
+  fetchActiveShippingZones,
+  fetchStorefrontSettings,
+  placeStorefrontOrder,
+} from "@/services/storefrontService";
+
+function makeIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function CheckoutPage({ cartOnly = false }) {
+  const { user, customerProfile, isCustomer, shoppingRestricted } = useAuth();
+  const {
+    items,
+    subtotalInr,
+    mrpSavingsInr,
+    hasAvailabilityIssue,
+    updateQuantity,
+    removeItem,
+    clearCart,
+    refreshCart,
+  } = useCart();
+
+  const [zones, setZones] = useState([]);
+  const [settings, setSettings] = useState(null);
+  const [savedAddresses, setSavedAddresses] = useState([]);
+  const [selectedAddressId, setSelectedAddressId] = useState("");
+  const [saveNewAddress, setSaveNewAddress] = useState(true);
+  const [selectedZoneId, setSelectedZoneId] = useState("");
+
+  const [promoInput, setPromoInput] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoError, setPromoError] = useState(null);
+  const [applyingPromo, setApplyingPromo] = useState(false);
+
+  const [idempotencyKey, setIdempotencyKey] = useState(makeIdempotencyKey);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
+
+  const [form, setForm] = useState({
+    recipient_name: "",
+    customer_email: "",
+    phone: "",
+    house_building: "",
+    street: "",
+    area: "",
+    city: "",
+    state: "",
+    pincode: "",
+    address_type: "Home",
+    payment_method: "razorpay_upi",
+    notes: "",
+  });
+
+  useEffect(() => {
+    Promise.all([
+      fetchActiveShippingZones().catch(() => []),
+      fetchStorefrontSettings().catch(() => null),
+    ]).then(([z, st]) => {
+      setZones(z);
+      if (z[0]) setSelectedZoneId(z[0].id);
+      setSettings(st);
+    });
+  }, []);
+
+  const applyAddressToForm = (addr) => {
+    if (!addr) return;
+    setSelectedAddressId(addr.id || "");
+    setForm((prev) => ({
+      ...prev,
+      recipient_name: addr.recipient_name || prev.recipient_name,
+      phone: addr.phone || prev.phone,
+      house_building: addr.house_building || addr.address_line_1 || "",
+      street: addr.street || "",
+      area: addr.area || addr.address_line_2 || "",
+      city: addr.city || "",
+      state: addr.state || "",
+      pincode: addr.pincode || "",
+      address_type: addr.address_type || addr.label || "Home",
+    }));
+    setFieldErrors({});
+  };
+
+  useEffect(() => {
+    if (!user || !isCustomer) return;
+    setForm((prev) => ({
+      ...prev,
+      recipient_name:
+        prev.recipient_name || customerProfile?.full_name || user.user_metadata?.full_name || "",
+      customer_email: prev.customer_email || user.email || "",
+      phone: prev.phone || customerProfile?.phone || user.user_metadata?.phone || "",
+    }));
+
+    if (customerProfile?.id) {
+      fetchCustomerAddresses(customerProfile.id)
+        .then((addrs) => {
+          setSavedAddresses(addrs);
+          const def = addrs.find((a) => a.is_default) || addrs[0];
+          if (def) applyAddressToForm(def);
+        })
+        .catch(() => {});
+    }
+  }, [user, isCustomer, customerProfile]);
+
+  const promoDiscount = appliedPromo ? appliedPromo.discountAmount : 0;
+  const discountedSubtotal = Math.max(0, subtotalInr - promoDiscount);
+
+  const estimatedTax = useMemo(() => {
+    return items.reduce((sum, item) => {
+      const rate = Number(item.tax_rate_percent || 0);
+      const lineTotal = Number(item.selling_price_inr || 0) * Number(item.quantity || 0);
+      return sum + Number(((lineTotal * rate) / 100).toFixed(2));
+    }, 0);
+  }, [items]);
+
+  const activeZone = zones.find((z) => z.id === selectedZoneId);
+  const shippingCharge = activeZone
+    ? activeZone.free_shipping_threshold_inr != null &&
+      discountedSubtotal >= Number(activeZone.free_shipping_threshold_inr)
+      ? 0
+      : Number(activeZone.shipping_charge_inr || 0)
+    : Number(
+        settings?.default_free_shipping_threshold_inr != null &&
+          discountedSubtotal >= Number(settings.default_free_shipping_threshold_inr)
+          ? 0
+          : settings?.default_shipping_charge_inr || 0,
+      );
+
+  const grandTotal = Math.max(0, discountedSubtotal + shippingCharge + estimatedTax);
+  const razorpayConfigured = Boolean(settings?.operational_config?.payment_razorpay_configured);
+  const codEnabled = settings?.operational_config?.payment_cod_enabled !== false;
+
+  const handleApplyPromo = async () => {
+    setPromoError(null);
+    setApplyingPromo(true);
+    try {
+      const res = await validatePromoCodeForSubtotal(promoInput, subtotalInr);
+      setAppliedPromo(res);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err.message);
+    } finally {
+      setApplyingPromo(false);
+    }
+  };
+
+  const handleCheckout = async (e) => {
+    e.preventDefault();
+    if (shoppingRestricted || !isCustomer) {
+      setError("Only active Customer accounts can place orders.");
+      return;
+    }
+    if (items.length === 0) return;
+
+    if (hasAvailabilityIssue) {
+      setError("Some items in your bag are out of stock or exceed available inventory. Update quantities first.");
+      return;
+    }
+
+    const errs = validateAddressInput(form);
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setError("Fix the highlighted delivery address fields before placing your order.");
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      const line1 = [form.house_building.trim(), form.street.trim()].filter(Boolean).join(", ");
+      if (!selectedAddressId && saveNewAddress && customerProfile?.id) {
+        await saveCustomerAddress(customerProfile.id, {
+          ...form,
+          address_line_1: line1,
+          address_line_2: form.area.trim(),
+          is_default: savedAddresses.length === 0,
+        }).catch(() => {});
+      }
+
+      const order = await placeStorefrontOrder({
+        customer_name: form.recipient_name.trim(),
+        customer_email: user.email,
+        customer_phone: form.phone.trim(),
+        delivery_address: {
+          recipient_name: form.recipient_name.trim(),
+          phone: form.phone.trim(),
+          address_type: form.address_type,
+          house_building: form.house_building.trim(),
+          street: form.street.trim(),
+          area: form.area.trim(),
+          address_line_1: line1,
+          address_line_2: form.area.trim() || null,
+          city: form.city.trim(),
+          state: form.state.trim(),
+          pincode: form.pincode.trim(),
+          country: "India",
+        },
+        payment_method: form.payment_method,
+        items: items.map((i) => ({ variant_id: i.variant_id, quantity: i.quantity })),
+        shipping_zone_id: selectedZoneId || null,
+        notes: form.notes.trim() || null,
+        promo_code: appliedPromo?.code || null,
+        idempotency_key: idempotencyKey,
+      });
+
+      setConfirmedOrder(order);
+      setIdempotencyKey(makeIdempotencyKey());
+      await clearCart();
+    } catch (err) {
+      setError(err.message);
+      await refreshCart();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (confirmedOrder) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <CheckCircle2 className="mx-auto h-12 w-12 text-[var(--color-success)]" />
+        <p className="editorial-label mt-4 text-[var(--text-muted)]">Order Placed</p>
+        <h1 className="mt-2 text-3xl font-extrabold uppercase tracking-tight">
+          Order {confirmedOrder.order_number}
+        </h1>
+        <p className="mt-2 text-sm text-[var(--text-muted)]">
+          Thank you, {confirmedOrder.customer_name_snapshot}. Verified Total:{" "}
+          <strong>{formatInr(confirmedOrder.total_amount_inr)}</strong>. Stock has been allocated
+          via FEFO batch order.
+        </p>
+
+        <div className="mx-auto mt-5 flex max-w-md flex-wrap items-center justify-center gap-2 border border-[var(--border-line)] bg-[var(--bg-surface)] p-4 text-xs">
+          <span>
+            Order Status: <Badge variant={statusToBadgeVariant(confirmedOrder.order_status)}>{confirmedOrder.order_status}</Badge>
+          </span>
+          <span>
+            Payment Status: <Badge variant={statusToBadgeVariant(confirmedOrder.payment_status)}>{confirmedOrder.payment_status}</Badge>
+          </span>
+        </div>
+
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Link to="/account?tab=orders">
+            <Button>Track & View My Orders</Button>
+          </Link>
+          <Link to="/shop">
+            <Button variant="secondary">Continue Shopping</Button>
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-16">
+        <StatePanel
+          kind="empty"
+          title="Your Shopping Bag is Empty"
+          description="Explore packaged ramen, chips, chocolates, and traditional snacks from 15 countries."
+          action={
+            <Link to="/shop">
+              <Button>Shop Packaged Snacks</Button>
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1440px] px-4 py-12 sm:px-8 lg:px-12">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-line)] pb-4">
+        <div>
+          <p className="editorial-label text-[var(--text-muted)]">
+            {cartOnly ? "Step 1 · Review Bag" : "Step 2 · Delivery, Payment & Order Confirmation"}
+          </p>
+          <h1 className="mt-1 text-3xl font-extrabold uppercase tracking-tight">
+            {cartOnly ? "Shopping Bag" : "Customer Checkout"}
+          </h1>
+        </div>
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          <ShieldCheck className="h-4 w-4" />
+          Totals & Stock Verified by Server
+        </div>
+      </div>
+
+      {hasAvailabilityIssue && (
+        <div role="alert" className="mb-6 flex items-start gap-2.5 border border-[var(--color-error)] bg-[var(--color-error)]/5 p-4 text-xs text-[var(--color-error)]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            One or more snacks in your bag became unavailable or exceed current stock. Adjust quantities or remove unavailable items to proceed.
+          </span>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="mb-6 border border-[var(--color-error)] bg-[var(--color-error)]/5 p-3 text-xs font-medium text-[var(--color-error)]">
+          {error}
+        </div>
+      )}
+
+      <div className="grid gap-10 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-7">
+          {/* Bag Items List (always visible on /cart; compact preview or editable on /checkout) */}
+          <div className="space-y-3">
+            {items.map((item) => (
+              <div
+                key={item.variant_id}
+                className="flex flex-wrap items-center justify-between gap-4 border border-[var(--border-line)] bg-[var(--bg-surface)] p-4"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  {item.image_url && (
+                    <img
+                      src={item.image_url}
+                      alt={item.name}
+                      className="h-16 w-16 shrink-0 border border-[var(--border-line)] object-cover"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <Link to={`/product/${item.slug}`} className="truncate font-bold hover:underline">
+                      {item.name}
+                    </Link>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {item.variant_name} · {item.sku} · {item.country_of_origin}
+                    </p>
+                    <div className="mt-1 flex items-center gap-2 text-sm font-semibold">
+                      <span>{formatInr(item.selling_price_inr)}</span>
+                      {item.mrp_inr > item.selling_price_inr && (
+                        <span className="text-xs font-normal text-[var(--text-muted)] line-through">
+                          {formatInr(item.mrp_inr)}
+                        </span>
+                      )}
+                    </div>
+                    {item.is_available === false && (
+                      <p className="mt-1 text-[11px] font-semibold text-[var(--color-error)]">
+                        Out of stock or unavailable (Stock: {item.available_stock ?? 0})
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="inline-flex items-center border border-[var(--border-line)]">
+                    <button
+                      type="button"
+                      aria-label="Decrease quantity"
+                      onClick={() => updateQuantity(item.variant_id, item.quantity - 1)}
+                      className="p-2 hover:bg-[var(--bg-subtle)]"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="px-3 text-xs font-bold">{item.quantity}</span>
+                    <button
+                      type="button"
+                      aria-label="Increase quantity"
+                      onClick={() => updateQuantity(item.variant_id, item.quantity + 1)}
+                      className="p-2 hover:bg-[var(--bg-subtle)]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Remove item"
+                    onClick={() => removeItem(item.variant_id)}
+                    className="p-2 text-[var(--color-error)] hover:opacity-80"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {!cartOnly && (
+            <form id="checkout-form" onSubmit={handleCheckout} className="space-y-6 border border-[var(--border-line)] bg-[var(--bg-surface)] p-6" noValidate>
+              {/* Saved Address Selector */}
+              {savedAddresses.length > 0 && (
+                <div className="space-y-3 border-b border-[var(--border-line)] pb-5">
+                  <div className="flex items-center justify-between">
+                    <p className="editorial-label flex items-center gap-1.5 text-[var(--text-muted)]">
+                      <MapPin className="h-3.5 w-3.5" />
+                      Select Saved Delivery Address
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAddressId("");
+                        setForm((p) => ({
+                          ...p,
+                          house_building: "",
+                          street: "",
+                          area: "",
+                          city: "",
+                          state: "",
+                          pincode: "",
+                        }));
+                      }}
+                      className="text-xs font-semibold uppercase tracking-[0.08em] underline"
+                    >
+                      + Use New Address
+                    </button>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {savedAddresses.map((addr) => (
+                      <button
+                        key={addr.id}
+                        type="button"
+                        onClick={() => applyAddressToForm(addr)}
+                        className={`border p-3 text-left text-xs transition-colors ${
+                          selectedAddressId === addr.id
+                            ? "border-[var(--text-primary)] bg-[var(--bg-subtle)]"
+                            : "border-[var(--border-line)] hover:border-[var(--text-primary)]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <strong>{addr.address_type || addr.label || "Address"}</strong>
+                          {addr.is_default && <Badge variant="success">Default</Badge>}
+                        </div>
+                        <p className="mt-1 font-semibold">{addr.recipient_name} · {addr.phone}</p>
+                        <p className="mt-0.5 text-[var(--text-muted)]">
+                          {addr.address_line_1}, {addr.city}, {addr.state} — {addr.pincode}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <TextInput
+                  label="Recipient Full Name *"
+                  value={form.recipient_name}
+                  error={fieldErrors.recipient_name}
+                  onChange={(e) => setForm((p) => ({ ...p, recipient_name: e.target.value }))}
+                />
+                <TextInput label="Account Email" value={user?.email || ""} disabled />
+                <TextInput
+                  label="Phone Number *"
+                  value={form.phone}
+                  error={fieldErrors.phone}
+                  onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <TextInput
+                  label="House / Building *"
+                  value={form.house_building}
+                  error={fieldErrors.house_building}
+                  onChange={(e) => setForm((p) => ({ ...p, house_building: e.target.value }))}
+                />
+                <TextInput
+                  label="Street / Road"
+                  value={form.street}
+                  onChange={(e) => setForm((p) => ({ ...p, street: e.target.value }))}
+                />
+                <TextInput
+                  label="Area / Landmark"
+                  value={form.area}
+                  onChange={(e) => setForm((p) => ({ ...p, area: e.target.value }))}
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-4">
+                <TextInput
+                  label="City *"
+                  value={form.city}
+                  error={fieldErrors.city}
+                  onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
+                />
+                <TextInput
+                  label="State *"
+                  value={form.state}
+                  error={fieldErrors.state}
+                  onChange={(e) => setForm((p) => ({ ...p, state: e.target.value }))}
+                />
+                <TextInput
+                  label="PIN Code *"
+                  value={form.pincode}
+                  error={fieldErrors.pincode}
+                  onChange={(e) => setForm((p) => ({ ...p, pincode: e.target.value }))}
+                />
+                <SelectInput
+                  label="Address Type"
+                  value={form.address_type}
+                  onChange={(e) => setForm((p) => ({ ...p, address_type: e.target.value }))}
+                >
+                  <option value="Home">Home</option>
+                  <option value="Work">Work</option>
+                  <option value="Other">Other</option>
+                </SelectInput>
+              </div>
+
+              {!selectedAddressId && (
+                <CheckboxInput
+                  label="Save this delivery address to my profile"
+                  checked={saveNewAddress}
+                  onChange={(e) => setSaveNewAddress(e.target.checked)}
+                />
+              )}
+
+              <div className="grid gap-4 border-t border-[var(--border-line)] pt-5 sm:grid-cols-2">
+                {zones.length > 0 && (
+                  <SelectInput
+                    label="Delivery Zone"
+                    value={selectedZoneId}
+                    onChange={(e) => setSelectedZoneId(e.target.value)}
+                  >
+                    {zones.map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.zone_name} — {formatInr(z.shipping_charge_inr)}{" "}
+                        {z.estimated_delivery_text ? `(${z.estimated_delivery_text})` : ""}
+                      </option>
+                    ))}
+                  </SelectInput>
+                )}
+
+                <SelectInput
+                  label="Payment Method"
+                  value={form.payment_method}
+                  onChange={(e) => setForm((p) => ({ ...p, payment_method: e.target.value }))}
+                >
+                  <option value="razorpay_upi">UPI (Razorpay)</option>
+                  <option value="razorpay_card">Debit / Credit Card (Razorpay)</option>
+                  <option value="razorpay_netbanking">Net Banking (Razorpay)</option>
+                  {codEnabled && <option value="cod">Cash on Delivery (COD)</option>}
+                </SelectInput>
+              </div>
+
+              {form.payment_method !== "cod" && !razorpayConfigured && (
+                <div className="flex items-start gap-2.5 border border-[var(--border-line)] bg-[var(--bg-subtle)] p-3 text-xs text-[var(--text-muted)]">
+                  <CreditCard className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-primary)]" />
+                  <span>
+                    <strong>Razorpay Live Gateway Pending:</strong> Online checkout keys/webhooks are not yet configured in this environment. Orders placed with UPI, Card, or Net Banking remain in{" "}
+                    <code>pending</code> payment status until verified server-side.
+                  </span>
+                </div>
+              )}
+
+              <TextArea
+                label="Delivery Notes (Optional)"
+                rows={2}
+                value={form.notes}
+                onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+              />
+            </form>
+          )}
+        </div>
+
+        {/* Order Summary Sidebar */}
+        <aside className="lg:col-span-5">
+          <div className="sticky top-24 space-y-4 border border-[var(--border-line)] bg-[var(--bg-surface)] p-6">
+            <p className="editorial-label text-[var(--text-muted)]">Order Summary</p>
+
+            {/* Promo Code Field */}
+            {!cartOnly && (
+              <div className="border-b border-[var(--border-line)] pb-4">
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <TextInput
+                      label="Promo / Offer Code"
+                      placeholder="Enter promo code"
+                      value={promoInput}
+                      onChange={(e) => {
+                        setPromoInput(e.target.value);
+                        setPromoError(null);
+                      }}
+                    />
+                  </div>
+                  <Button
+                    size="md"
+                    variant="secondary"
+                    loading={applyingPromo}
+                    onClick={handleApplyPromo}
+                  >
+                    <Tag className="h-3.5 w-3.5" />
+                    Apply
+                  </Button>
+                </div>
+                {promoError && <p className="mt-1 text-xs text-[var(--color-error)]">{promoError}</p>}
+                {appliedPromo && (
+                  <p className="mt-1 text-xs font-medium text-[var(--color-success)]">
+                    Applied {appliedPromo.code}: −{formatInr(appliedPromo.discountAmount)}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">Items Subtotal</span>
+                <span>{formatInr(subtotalInr)}</span>
+              </div>
+              {mrpSavingsInr > 0 && (
+                <div className="flex justify-between text-xs text-[var(--color-success)]">
+                  <span>MRP Product Savings</span>
+                  <span>−{formatInr(mrpSavingsInr)}</span>
+                </div>
+              )}
+              {promoDiscount > 0 && (
+                <div className="flex justify-between text-xs text-[var(--color-success)]">
+                  <span>Promo Discount</span>
+                  <span>−{formatInr(promoDiscount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">Delivery Charge</span>
+                <span>{shippingCharge === 0 ? "Free / ₹0" : formatInr(shippingCharge)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--text-muted)]">Estimated GST</span>
+                <span>{formatInr(estimatedTax)}</span>
+              </div>
+              <div className="flex justify-between border-t border-[var(--border-line)] pt-2 text-base font-extrabold">
+                <span>Total Payable</span>
+                <span>{formatInr(grandTotal)}</span>
+              </div>
+            </div>
+
+            {cartOnly ? (
+              <Link to="/checkout" className="block">
+                <Button size="lg" className="w-full" disabled={hasAvailabilityIssue}>
+                  Proceed to Checkout
+                </Button>
+              </Link>
+            ) : (
+              <Button
+                type="submit"
+                form="checkout-form"
+                size="lg"
+                className="w-full"
+                loading={submitting}
+                disabled={hasAvailabilityIssue}
+              >
+                Confirm & Place Order ({formatInr(grandTotal)})
+              </Button>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

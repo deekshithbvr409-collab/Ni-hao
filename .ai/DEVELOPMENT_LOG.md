@@ -1,0 +1,39 @@
+# DEVELOPMENT_LOG.md — Chronological Session Log
+
+## 2026-12-03 — Phase 1 Authoritative Stack Migration & Foundation
+- Consolidated 34-section `supabase/database_setup.sql`, `DESIGN.md` monochrome tokens, and 15 admin modules.
+
+## 2026-12-04 — Global Snacks Expansion, Storefront & Phase 2 Complete Admin Panel
+- Seeded 177 categories, 15 countries, 18 collections, 29 brands, 113 priced products with 5 stock units and 113 PNG assets; launched public storefront.
+- Completed Phase 2 (`007_phase2_admin_modules.sql`): Dashboard analytics, Products bulk actions/barcodes, Orders strict workflow + printables, Payments & Refunds, Deliveries, GST Invoices PDF, Reports & Analytics, Operational Settings.
+
+## 2026-12-04 — Phase 3 Staff Panel & RBAC Management System
+- Conducted mandatory Stage 1 inspection audit across `ref/`, `.ai/`, `AuthContext`, and `database_setup.sql`; caught and repaired 4 schema column mismatches in `reportService.js` / `ReportsPage.jsx` (`customer_profiles`, `variant_name`, `inventory_batches`, `quantity_change`/`previous_quantity`/`resulting_quantity`).
+- Authored idempotent `supabase/migrations/008_phase3_staff_panel.sql` (12 new tables, 5 enums, 40 granular permissions, 5 role templates, `REVOKE > GRANT > ROLE` permission engine, self-update anti-escalation trigger, permission-aware inventory/order RPC updates, additive operational RLS, `staff-avatars` bucket).
+- Created `supabase/functions/manage-staff-account/index.ts` Edge Function for trusted server-side staff provisioning, status bans, and password resets, alongside `admin_provision_staff_profile` SQL RPC fallback.
+- Extended `AuthContext.jsx` with dual Admin/Staff verification while preserving customer sessions, and added `StaffProtectedRoute`, `StaffLoginPage`, and `StaffResetPasswordPage`.
+- Added `/staff-management` (`StaffManagementPage`) & `/tasks` (`AdminTasksPage`) to `AdminLayout` + `App.jsx` for staff onboarding, role/override governance, activity monitoring, real performance analytics, task review, and support tickets.
+- Built 10-route dedicated `/staff/*` operational portal (`StaffLayout`, `StaffDashboardPage`, `StaffTasksPage`, `StaffOrdersPage`, `StaffProductsPage`, `StaffInventoryPage`, `StaffCustomersSupportPage`, `StaffDeliveriesPage`, `StaffFinanceReportsPage`, `StaffNotificationsPage`, `StaffProfilePage`), strictly enforcing payment exclusion.
+## 2026-12-05 (Part 2) — Admin & Staff Authentication Debugging & Repair
+- Audited live Supabase REST/RPC availability (`admin_profiles`, `staff_profiles`, `staff_roles`, `staff_activity_logs`, `get_my_staff_context`, `record_staff_login`, `log_admin_activity`, `sync_my_customer_profile` verified live and enforcing RLS) and inspected every auth/route/layout source file.
+- Repaired sign-out reliability via `safeSupabaseSignOut()` (`authService.js`), `try/finally` state cleanup in `AuthContext.jsx`, 1.5s audit timeout in `signOutStaff()`, sidebar/header logout controls + explicit `{ replace: true, state: { signedOut: true } }` redirects in `AdminLayout.jsx` and `StaffLayout.jsx`.
+- Eliminated `<StrictMode>` / `getSession()` / `onAuthStateChange()` async race conditions with `verifySeqRef`, startup `expires_at` token refresh handling, and transient `TOKEN_REFRESHED` profile preservation.
+- Hardened Admin/Staff separation (`canStaff` strictly checks active `staffProfile` + `staffPermissions`), added `View My Profile / Sign Out` recovery actions inside `StaffProtectedRoute.jsx`, sanitized `redirectTo` targets, and fixed OTP mode headers & mismatched-session notices in `LoginPage.jsx` and `StaffLoginPage.jsx`.
+- Added `src/lib/__tests__/authRepair.test.js` and ran live RLS security probes (`anon` reads return `[]`, unauthorized RPCs return `400 Forbidden`).
+
+## 2026-12-05 — Product Real Photography & Full Email Authentication
+- Replaced all 113 generated graphic card images in `public/product-images/*.png` with real packaged product photos from Open Food Facts & Wikimedia Commons processed into `800x800` PNGs.
+- Implemented comprehensive Email Authentication across Customer, Admin, and Staff flows: `009_email_authentication.sql` (`sync_my_customer_profile()`), `customerAuthService.js`, `AuthCallbackPage.jsx` (`/auth/callback`), upgraded `CustomerAccountPage.jsx` (Password + 6-digit Email OTP/Magic Link + Registration with Email Verification Resend + Password Recovery + Profile & Saved Addresses), `StorefrontLayout.jsx`, `CheckoutPage.jsx`, plus Admin & Staff Email OTP options (`shouldCreateUser: false`).
+
+## 2026-12-05 (Part 3) — Admin & Staff Email+Password Auth Standardization, Staff Creation Repair & UX Polish
+- Probed live Supabase instance and discovered `manage-staff-account` Edge Function was not deployed remotely (`404 NOT_FOUND`), while `mailer_autoconfirm` is `false` for customers — causing Staff creation inside `/staff-management` to fail cleanly and requiring server-side verified user provisioning without touching browser `auth.signUp()`.
+- Authored `supabase/migrations/010_staff_auth_and_creation_repair.sql` (`staff_profiles.department`, `nextval_staff_code()`, `admin_check_staff_email_available()`, updated `admin_provision_staff_profile()`, plus admin-gated `SECURITY DEFINER` RPC fallbacks `admin_create_staff_account()`, `admin_reset_staff_password_direct()`, and `admin_sync_staff_status()`) and fixed `supabase/functions/manage-staff-account/index.ts` (duplicate email guard, `department` support, `email_confirm: true`, welcome notifications).
+- Removed Email OTP / magic-link login flows from `authService.js`, `staffAuthService.js`, `LoginPage.jsx`, and `StaffLoginPage.jsx`, enforcing clean Email + Password ONLY authentication for Admin & Staff while leaving Customer `/account` email verification intact.
+- Added shared `PasswordInput` (Show/Hide Password toggle) in `src/components/forms/FormField.jsx` across `LoginPage`, `StaffLoginPage`, `ResetPasswordPage`, `StaffResetPasswordPage`, and `StaffManagementPage` (Create & Reset Password modals).
+- Added `validateStaffInput` (`validators.js`), `checkStaffEmailAvailable` + automatic Edge-404 -> SQL-RPC fallback (`staffManagementService.js`), `department` & inline validation + `ConfirmDialog` confirmation safeguards (`StaffManagementPage.jsx`), and group-context breadcrumbs / escape-dismissal (`AdminLayout.jsx`, `StaffLayout.jsx`).
+
+## 2026-12-05 (Part 4) — Customer/User Module Development & Unified Authentication System
+- Authored `supabase/migrations/011_customer_module_and_unified_auth.sql` adding `get_my_authenticated_role_context()`, `is_active_customer()`, `check_registration_email_available()`, persistent DB carts (`customer_carts`, `customer_cart_items`), `customer_notifications` with automatic triggers, hardened authenticated Customer-only `place_storefront_order()` (with idempotency keys & promo validation), `customer_cancel_order()` with stock restoration, and strict RLS blocking Admin/Staff shopping.
+- Unified `/login` (`LoginPage.jsx` + `signInUnified` + `getRedirectPathForRole`) for Admin, Staff, and Customers; added dedicated `/register` (`CustomerRegisterPage.jsx`), removed separate `StaffLoginPage.jsx` (`/staff/login` redirects cleanly to `/login`), and updated `AuthContext.jsx`, `ProtectedRoute.jsx`, `StaffProtectedRoute.jsx`, `CustomerProtectedRoute.jsx`, and `AuthCallbackPage.jsx`.
+- Enforced multi-level Admin & Staff shopping restrictions across `CartContext.jsx`, `SnackProductCard.jsx`, `ProductDetailPage.jsx`, `StorefrontLayout.jsx`, `CheckoutPage.jsx`, and DB RLS/RPCs.
+- Upgraded Customer Storefront & Portal: live search suggestions (`StorefrontLayout.jsx`, `StoreHomePage.jsx`), Promotional Banners, Featured/Trending/Special Offers/Recently Viewed/Recommended shelves, DB-synced Cart & multi-step Checkout (`CheckoutPage.jsx`), Customer Orders timeline/tracking/invoices/cancellation (`CustomerAccountPage.jsx`), persistent Notifications, and Support Tickets (`CustomerSupportPage.jsx`).

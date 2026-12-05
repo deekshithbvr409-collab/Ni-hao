@@ -1,0 +1,36 @@
+# FILE_MAP.md — Project File Inventory
+
+- Root: `index.html`, `package.json`, `vite.config.js`, `vitest.config.js`, `eslint.config.js`, `.env.example`, `.gitignore`, `README.md`
+- `supabase/`
+  - `supabase/database_setup.sql` — Consolidated 34-section PostgreSQL schema
+  - `supabase/migrations/002_global_snacks_marketplace.sql` — Global Snacks tables, storefront RLS & FEFO order RPC
+  - `supabase/migrations/003_fix_collections_fk_and_cache.sql` — Non-destructive FK repair & schema cache reload
+  - `supabase/migrations/004_activate_and_price_products.sql` — Activate & price 113 products
+  - `supabase/migrations/005_set_initial_stock_5_units.sql` — Set initial stock levels to 5 units
+  - `supabase/migrations/006_assign_product_images.sql` — Map bespoke PNG images to all 113 products
+  - `supabase/migrations/007_phase2_admin_modules.sql` — Phase 2 shipments, invoices, refunds, strict order transitions, operational config
+  - `supabase/migrations/008_phase3_staff_panel.sql` — Phase 3 RBAC (`staff_roles`, `staff_permissions`, `staff_profiles`, overrides, audit logs), `staff_tasks`, `support_tickets`, `staff_notifications`, `staff_activity_logs`, anti-escalation trigger, additive operational RLS policies, `staff-avatars` bucket
+  - `supabase/migrations/009_email_authentication.sql` — Verified customer profile sync & guest-order linking (`sync_my_customer_profile`)
+  - `supabase/migrations/010_staff_auth_and_creation_repair.sql` — `staff_profiles.department`, `nextval_staff_code`, `admin_check_staff_email_available`, `admin_create_staff_account`, `admin_reset_staff_password_direct`, `admin_sync_staff_status`
+  - `supabase/migrations/011_customer_module_and_unified_auth.sql` — Customer persistent carts (`customer_carts`, `customer_cart_items`), `customer_notifications`, `get_my_authenticated_role_context`, `is_active_customer`, `customer_cancel_order`, tightened shopping RLS & checkout RPC
+  - `supabase/functions/manage-staff-account/index.ts` — Deno Edge Function for trusted server-side Auth provisioning, status bans, and password resets
+  - `supabase/seed_global_snacks.sql` — SQL seed for 15 countries, 177 categories, 18 collections, 29 brands, 113 products
+- `public/`: `ni-hao-logo.jpeg`, `product-images/*.png` (113 files)
+- `ref/`: `DESIGN.md`, `PROJECT_OVERVIEW (1).md`, `NIhaoooo.jpeg`
+- `.ai/`: All 12 persistent project memory files
+- `src/`
+  - `src/assets/`: `ni-hao-logo.jpeg`
+  - `src/data/`: `globalSnacksSeed.js`
+  - `src/main.jsx`, `src/app/App.jsx`, `src/styles/` (`tokens.css`, `index.css`), `src/hooks/useTheme.jsx`, `src/context/CartContext.jsx`
+  - `src/lib/supabase/`: `client.js`, `storage.js`, `schemaHelpers.js`
+  - `src/lib/rbac/`: `staffPermissions.js`
+  - `src/lib/validation/`: `validators.js`
+  - `src/lib/utilities/`: `format.js`, `skuGenerator.js`, `productImages.js`
+  - `src/lib/__tests__/`: `phase1.test.js`, `phase2.test.js`, `phase3.test.js`, `emailAuth.test.js`, `authRepair.test.js`, `customerModuleAndUnifiedAuth.test.js`
+  - `src/services/`: `activityService.js`, `authService.js`, `bannerService.js`, `brandService.js`, `catalogueSeedService.js`, `categoryService.js`, `collectionService.js`, `customerAuthService.js`, `customerPortalService.js`, `customerService.js`, `dashboardService.js`, `deliveryService.js`, `inventoryService.js`, `invoiceService.js`, `notificationService.js`, `orderService.js`, `paymentService.js`, `productService.js`, `promotionService.js`, `reportService.js`, `settingsService.js`, `shippingService.js`, `staffAuthService.js`, `staffManagementService.js`, `staffOperationsService.js`, `storefrontService.js`, `supplierService.js`, `taxService.js`
+  - `src/components/`: `common/*`, `forms/FormField.jsx`, `tables/DataTable.jsx`, `charts/EditorialBarChart.jsx`, `layout/AdminLayout.jsx`, `layout/StaffLayout.jsx`, `storefront/*`
+  - `src/features/authentication/`: `AuthContext.jsx`, `AuthCallbackPage.jsx`, `CustomerProtectedRoute.jsx`, `CustomerRegisterPage.jsx`, `LoginPage.jsx`, `ProtectedRoute.jsx`, `ResetPasswordPage.jsx`, `StaffProtectedRoute.jsx`, `StaffResetPasswordPage.jsx`
+  - `src/features/storefront/`: `StoreHomePage.jsx`, `ShopCatalogPage.jsx`, `ProductDetailPage.jsx`, `CountriesPage.jsx`, `CountryListingPage.jsx`, `CollectionsDirectoryPage.jsx`, `CollectionDetailPage.jsx`, `CheckoutPage.jsx`, `CustomerAccountPage.jsx`, `CustomerSupportPage.jsx`
+  - `src/features/staff-management/`: `StaffManagementPage.jsx`, `AdminTasksPage.jsx`
+  - `src/features/staff-panel/`: `StaffDashboardPage.jsx`, `StaffTasksPage.jsx`, `StaffOrdersPage.jsx`, `StaffProductsPage.jsx`, `StaffInventoryPage.jsx`, `StaffCustomersSupportPage.jsx`, `StaffDeliveriesPage.jsx`, `StaffFinanceReportsPage.jsx`, `StaffNotificationsPage.jsx`, `StaffProfilePage.jsx`
+  - `src/features/storefront/` & Admin Modules (`dashboard`, `products`, `categories`, `collections`, `brands`, `suppliers`, `inventory`, `orders`, `payments`, `deliveries`, `invoices`, `customers`, `promotions`, `banners`, `reports`, `shipping`, `tax`, `notifications`, `activity-logs`, `settings`)
