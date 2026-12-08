@@ -60,6 +60,7 @@ export function CheckoutPage({ cartOnly = false }) {
 
   const [zones, setZones] = useState([]);
   const [settings, setSettings] = useState(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState("");
   const [saveNewAddress, setSaveNewAddress] = useState(true);
@@ -100,6 +101,7 @@ export function CheckoutPage({ cartOnly = false }) {
       setZones(z);
       if (z[0]) setSelectedZoneId(z[0].id);
       setSettings(st);
+      setSettingsLoaded(true);
     });
   }, []);
 
@@ -277,7 +279,16 @@ export function CheckoutPage({ cartOnly = false }) {
         customer_gstin: form.customer_gstin.trim().toUpperCase() || null,
       };
 
-      if (form.payment_method !== "cod" && razorpayConfigured) {
+      if (form.payment_method !== "cod") {
+        if (!settingsLoaded) {
+          throw new Error("Payment settings are still loading. Please try again in a moment.");
+        }
+        if (!razorpayConfigured) {
+          throw new Error(
+            "Razorpay online checkout is currently disabled in Admin Settings or missing Key ID. Please select Cash on Delivery (COD) or enable Razorpay in Admin -> Settings.",
+          );
+        }
+
         const RazorpayCtor = await loadRazorpayCheckoutScript();
         const rzpSession = await createRazorpayOrder(orderPayload);
 
@@ -664,12 +675,21 @@ export function CheckoutPage({ cartOnly = false }) {
                 </SelectInput>
               </div>
 
-              {form.payment_method !== "cod" && !razorpayConfigured && (
+              {form.payment_method !== "cod" && settingsLoaded && razorpayConfigured && (
+                <div className="flex items-start gap-2.5 border border-[var(--color-success)]/40 bg-[var(--color-success)]/10 p-3 text-xs">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
+                  <span>
+                    <strong>Razorpay Checkout Active ({settings?.operational_config?.payments?.razorpay_mode === "live" ? "Live" : "Test Mode"}):</strong> Clicking{" "}
+                    <strong>Pay with Razorpay</strong> will open the secure Razorpay payment popup before confirming your order.
+                  </span>
+                </div>
+              )}
+
+              {form.payment_method !== "cod" && settingsLoaded && !razorpayConfigured && (
                 <div className="flex items-start gap-2.5 border border-[var(--border-line)] bg-[var(--bg-subtle)] p-3 text-xs text-[var(--text-muted)]">
                   <CreditCard className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-primary)]" />
                   <span>
-                    <strong>Razorpay Live Gateway Pending:</strong> Online checkout keys/webhooks are not yet configured in this environment. Orders placed with UPI, Card, or Net Banking remain in{" "}
-                    <code>pending</code> payment status until verified server-side.
+                    <strong>Razorpay Gateway Disabled:</strong> Enable Razorpay Checkout and set a Public Key ID in Admin Settings, or switch Payment Method to Cash on Delivery (COD).
                   </span>
                 </div>
               )}
@@ -803,9 +823,11 @@ export function CheckoutPage({ cartOnly = false }) {
                 size="lg"
                 className="w-full"
                 loading={submitting}
-                disabled={hasAvailabilityIssue}
+                disabled={hasAvailabilityIssue || (form.payment_method !== "cod" && !settingsLoaded)}
               >
-                Confirm & Place Order ({formatInr(grandTotal)})
+                {form.payment_method !== "cod" && razorpayConfigured
+                  ? `Pay with Razorpay (${formatInr(grandTotal)})`
+                  : `Confirm & Place Order (${formatInr(grandTotal)})`}
               </Button>
             )}
           </div>
