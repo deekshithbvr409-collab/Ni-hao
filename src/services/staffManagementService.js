@@ -1,6 +1,7 @@
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { isSchemaCacheError } from "@/lib/supabase/schemaHelpers";
 import { resolveEffectivePermissions } from "@/lib/rbac/staffPermissions";
+import { buildAppUrl } from "@/lib/utilities/appUrl";
 import { slugify } from "@/lib/utilities/format";
 import { logActivity } from "@/services/activityService";
 
@@ -578,7 +579,7 @@ export async function initiateStaffPasswordReset({ staffId, email, newPassword =
   }
 
   const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-    redirectTo: `${window.location.origin}/auth/callback?next=/staff/reset-password&mode=recovery`,
+    redirectTo: buildAppUrl("/auth/callback?next=/staff/reset-password&mode=recovery"),
   });
   if (error) throw new Error(error.message);
   return { method: "email" };

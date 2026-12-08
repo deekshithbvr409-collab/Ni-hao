@@ -8,6 +8,7 @@ import { SelectInput, TextInput } from "@/components/forms/FormField";
 import { DataTable } from "@/components/tables/DataTable";
 import { exportRowsToCsv, formatDateTime, formatInr } from "@/lib/utilities/format";
 import {
+  downloadInvoiceDocument,
   generateInvoiceForOrder,
   listInvoices,
   printInvoiceDocument,
@@ -245,6 +246,12 @@ export function InvoicesPage() {
               <div>
                 <p className="text-sm">{r.customer_name_snapshot}</p>
                 <p className="text-xs text-[var(--text-muted)]">{r.customer_email_snapshot}</p>
+                {(r.customer_gstin_snapshot || r.place_of_supply_state) && (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {r.place_of_supply_state ? `POS: ${r.place_of_supply_state}` : ""}
+                    {r.customer_gstin_snapshot ? ` · GSTIN: ${r.customer_gstin_snapshot}` : ""}
+                  </p>
+                )}
               </div>
             ),
           },
@@ -279,9 +286,23 @@ export function InvoicesPage() {
             key: "actions",
             header: "Actions",
             render: (r) => (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={() => setInspectInvoice(r)}>
                   View
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    try {
+                      downloadInvoiceDocument(r, settings || {});
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download
                 </Button>
                 <Button
                   size="sm"

@@ -13,7 +13,13 @@
   - `supabase/migrations/009_email_authentication.sql` — Verified customer profile sync & guest-order linking (`sync_my_customer_profile`)
   - `supabase/migrations/010_staff_auth_and_creation_repair.sql` — `staff_profiles.department`, `nextval_staff_code`, `admin_check_staff_email_available`, `admin_create_staff_account`, `admin_reset_staff_password_direct`, `admin_sync_staff_status`
   - `supabase/migrations/011_customer_module_and_unified_auth.sql` — Customer persistent carts (`customer_carts`, `customer_cart_items`), `customer_notifications`, `get_my_authenticated_role_context`, `is_active_customer`, `customer_cancel_order`, tightened shopping RLS & checkout RPC
+  - `supabase/migrations/012_phase5_razorpay_gst_invoicing.sql` — Phase 5 `payment_attempts`, `payment_webhook_events`, `invoice_number_seq`, `next_invoice_number`, GST-aware `place_storefront_order` (11-arg), `generate_order_invoice`, HSN/GSTIN/reconciliation columns
   - `supabase/functions/manage-staff-account/index.ts` — Deno Edge Function for trusted server-side Auth provisioning, status bans, and password resets
+  - `supabase/functions/_shared/razorpay.ts` — Shared CORS, Supabase client, constant-time HMAC-SHA256 verification, and Razorpay REST helpers
+  - `supabase/functions/create-razorpay-order/index.ts` — Customer-only Razorpay order creation Edge Function
+  - `supabase/functions/verify-razorpay-payment/index.ts` — Signature + Razorpay API payment verification & invoice trigger
+  - `supabase/functions/razorpay-webhook/index.ts` — Idempotent Razorpay webhook handler
+  - `supabase/functions/process-razorpay-refund/index.ts` — Admin-only Razorpay refund Edge Function
   - `supabase/seed_global_snacks.sql` — SQL seed for 15 countries, 177 categories, 18 collections, 29 brands, 113 products
 - `public/`: `ni-hao-logo.jpeg`, `product-images/*.png` (113 files)
 - `ref/`: `DESIGN.md`, `PROJECT_OVERVIEW (1).md`, `NIhaoooo.jpeg`
@@ -25,8 +31,8 @@
   - `src/lib/supabase/`: `client.js`, `storage.js`, `schemaHelpers.js`
   - `src/lib/rbac/`: `staffPermissions.js`
   - `src/lib/validation/`: `validators.js`
-  - `src/lib/utilities/`: `format.js`, `skuGenerator.js`, `productImages.js`
-  - `src/lib/__tests__/`: `phase1.test.js`, `phase2.test.js`, `phase3.test.js`, `emailAuth.test.js`, `authRepair.test.js`, `customerModuleAndUnifiedAuth.test.js`
+  - `src/lib/utilities/`: `format.js`, `skuGenerator.js`, `productImages.js`, `appUrl.js`, `gstCalculator.js`, `razorpayLoader.js`
+  - `src/lib/__tests__/`: `phase1.test.js`, `phase2.test.js`, `phase3.test.js`, `emailAuth.test.js`, `authRepair.test.js`, `customerModuleAndUnifiedAuth.test.js`, `phase5.test.js`
   - `src/services/`: `activityService.js`, `authService.js`, `bannerService.js`, `brandService.js`, `catalogueSeedService.js`, `categoryService.js`, `collectionService.js`, `customerAuthService.js`, `customerPortalService.js`, `customerService.js`, `dashboardService.js`, `deliveryService.js`, `inventoryService.js`, `invoiceService.js`, `notificationService.js`, `orderService.js`, `paymentService.js`, `productService.js`, `promotionService.js`, `reportService.js`, `settingsService.js`, `shippingService.js`, `staffAuthService.js`, `staffManagementService.js`, `staffOperationsService.js`, `storefrontService.js`, `supplierService.js`, `taxService.js`
   - `src/components/`: `common/*`, `forms/FormField.jsx`, `tables/DataTable.jsx`, `charts/EditorialBarChart.jsx`, `layout/AdminLayout.jsx`, `layout/StaffLayout.jsx`, `storefront/*`
   - `src/features/authentication/`: `AuthContext.jsx`, `AuthCallbackPage.jsx`, `CustomerProtectedRoute.jsx`, `CustomerRegisterPage.jsx`, `LoginPage.jsx`, `ProtectedRoute.jsx`, `ResetPasswordPage.jsx`, `StaffProtectedRoute.jsx`, `StaffResetPasswordPage.jsx`

@@ -1,20 +1,20 @@
 # CURRENT_STATE.md — Live Project Snapshot
 
-1. **Current Phase:** Customer/User Module & Unified Authentication System Complete (**Verified Locally; Migrations `010` & `011` Authored for Owner SQL Execution**).
-2. **Last Completed Task:** Built complete Customer Module + Unified Login (`/login`) & Customer Registration (`/register`) across `AuthContext.jsx`, `authService.js`, `customerAuthService.js`, `customerPortalService.js`, `CartContext.jsx`, `CustomerProtectedRoute.jsx`, `ProtectedRoute.jsx`, `StaffProtectedRoute.jsx`, `StorefrontLayout.jsx`, `StoreHomePage.jsx`, `CheckoutPage.jsx`, `CustomerAccountPage.jsx`, `CustomerSupportPage.jsx`, `SnackProductCard.jsx`, `ProductDetailPage.jsx`, `App.jsx`, and `supabase/migrations/011_customer_module_and_unified_auth.sql`.
+1. **Current Phase:** Phase 5 — Razorpay, GST, Invoicing & Production Configuration Complete (**Verified Locally; Migration `012` & 4 Edge Functions Authored for Owner Deployment**).
+2. **Last Completed Task:** Implemented end-to-end Razorpay payment gateway Edge Functions (`create-razorpay-order`, `verify-razorpay-payment`, `razorpay-webhook`, `process-razorpay-refund`), dynamic Razorpay Checkout modal in `CheckoutPage.jsx`, Indian GST engine (`gstCalculator.js` + `place_storefront_order` 11-arg RPC in `012_phase5_razorpay_gst_invoicing.sql`), sequential financial-year invoice generation & HTML/PDF download (`invoiceService.js`, `InvoicesPage.jsx`, `CustomerAccountPage.jsx`), Admin payment reconciliation & live Razorpay refunds (`PaymentsPage.jsx`, `paymentService.js`), Razorpay/GST business settings (`SettingsPage.jsx`, `TaxPage.jsx`), and canonical `VITE_APP_URL` redirect helpers (`appUrl.js`).
 3. **Key Architecture Highlights:**
    - **Unified Single Login:** One `/login` Email+Password page identifies verified backend roles (`admin`, `staff`, `customer`) and redirects automatically; `/staff/login` redirects to `/login`.
-   - **Multi-Level Shopping Restriction:** Admin & Staff accounts are blocked from shopping carts, `/cart`, `/checkout`, and `place_storefront_order()` across UI, route guards, RPCs, and RLS while retaining full operational panel permissions.
-   - **Customer Features:** Registration (`/register`), Homepage search suggestions / banners / offers / recently viewed / recommended shelves, DB-synced Cart (`customer_carts`), Multi-step Checkout with saved Indian addresses + promo code validation + idempotency keys + COD/Razorpay selection, My Orders timeline + shipment tracking + invoice print + self-service cancellation (`customer_cancel_order`), persistent `customer_notifications`, and `/support` ticket center (`support_tickets`).
+   - **Multi-Level Shopping & Payment Restriction:** Only active Customer accounts can shop, access `/cart` & `/checkout`, or initiate Razorpay checkout (`create-razorpay-order` & `verify-razorpay-payment` enforce Customer-only access). Refunds (`process-razorpay-refund`) are strictly Admin-only.
+   - **Server-Verified Razorpay & GST Engine:** Payment capture requires server-side HMAC-SHA256 signature verification + Razorpay `GET /v1/payments/{id}` amount/currency check, backed by idempotent `razorpay-webhook` (`payment_webhook_events` unique `event_id`). GST calculates CGST+SGST vs IGST, inclusive/exclusive pricing, and proportional post-discount allocation, with automatic invoice generation on capture.
 4. **Pending Owner Actions:**
-   - Execute `supabase/migrations/010_staff_auth_and_creation_repair.sql` & `supabase/migrations/011_customer_module_and_unified_auth.sql` (and `007`/`008`/`009` if pending) in Supabase Dashboard SQL Editor.
-   - Configure Razorpay live keys/webhooks when ready to accept live online UPI/Card/NetBanking verification (`website_settings.operational_config.payment_razorpay_configured = false` currently).
-   - Configure Supabase Custom SMTP & Redirect URLs (`http://localhost:*/auth/callback`) for production-grade email verification / password recovery delivery.
+   - Execute `supabase/migrations/010`, `011`, and `012_phase5_razorpay_gst_invoicing.sql` in Supabase Dashboard SQL Editor (in order if not yet run).
+   - Set Supabase Edge Function secrets (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`) and deploy `create-razorpay-order`, `verify-razorpay-payment`, `razorpay-webhook`, and `process-razorpay-refund`.
+   - Configure `VITE_APP_URL`, `VITE_RAZORPAY_KEY_ID` in Vercel/hosting env, register the `razorpay-webhook` URL in Razorpay Dashboard, and configure Supabase Auth Site URL & Redirect URLs.
 5. **Known Issues:**
-   - `[SETUP-008]` Migrations `010` and `011` await owner execution in Supabase SQL Editor.
-   - `[BIZ-004]` Razorpay online payment gateway verification (`payment_razorpay_configured: false`) is not yet connected; online orders remain `pending` payment status until server verification is added.
-   - `[SETUP-002]` Main Vite JS chunk is >500 kB due to eager route imports in `App.jsx`.
+   - `[SETUP-008]` Migrations `010`, `011`, and `012` await owner execution in Supabase SQL Editor.
+   - `[BIZ-004]` Razorpay Edge Functions (`create-razorpay-order`, `verify-razorpay-payment`, `razorpay-webhook`, `process-razorpay-refund`) await owner deployment + secrets configuration.
+   - `[SETUP-002]` Main Vite JS chunk is >500 kB (`1,174.20 kB`) due to eager route imports in `App.jsx`.
 6. **Latest Verification Status:**
    - `npm run lint` (`eslint .`) — **Passed** (0 errors, 0 warnings)
-   - `npm test` (`vitest run`) — **Passed** (6 test files, **33/33 tests passed**)
-   - `npm run build` (`vite build`) — **Passed** (`dist/` built cleanly in 6.25s)
+   - `npm test` (`vitest run`) — **Passed** (7 test files, **45/45 tests passed**)
+   - `npm run build` (`vite build`) — **Passed** (`dist/` built cleanly in 7.70s)

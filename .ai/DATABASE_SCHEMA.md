@@ -2,7 +2,18 @@
 
 > **Base Contract:** `supabase/database_setup.sql` (28 tables, 13 enums)  
 > **Applied Remote Migrations:** `002`–`006` (Global Snacks Marketplace)  
-> **Pending Manual SQL Execution:** `007_phase2_admin_modules.sql`, `008_phase3_staff_panel.sql`, `009_email_authentication.sql`, `010_staff_auth_and_creation_repair.sql`, & `011_customer_module_and_unified_auth.sql`
+> **Pending Manual SQL Execution:** `007_phase2_admin_modules.sql`, `008_phase3_staff_panel.sql`, `009_email_authentication.sql`, `010_staff_auth_and_creation_repair.sql`, `011_customer_module_and_unified_auth.sql`, & `012_phase5_razorpay_gst_invoicing.sql`
+
+## Phase 5 Razorpay, GST & Invoicing Additions (`012_phase5_razorpay_gst_invoicing.sql`)
+- `public.products.hsn_code` (`TEXT`), `public.website_settings.is_gst_inclusive` (`BOOLEAN`).
+- `public.orders`: added `customer_gstin`, `place_of_supply_state`, `reconciliation_status` (`unreconciled`/`matched`/`mismatch`/`refunded`).
+- `public.order_items`: added `hsn_code_snapshot`, `taxable_value_inr`.
+- `public.invoices`: added `customer_gstin_snapshot`, `seller_state_snapshot`, `place_of_supply_state`.
+- `public.payment_attempts`: tracks Razorpay order/payment attempts & status transitions (Admin ALL, Customer SELECT own, Staff `finance.view_records` SELECT).
+- `public.payment_webhook_events`: stores verified Razorpay webhook payloads with unique `event_id` for idempotent deduplication (Admin SELECT only).
+- `public.invoice_number_seq` & `public.next_invoice_number(p_prefix TEXT)`: sequential Indian financial-year (`YYYY-YY`) invoice numbering.
+- Upgraded 11-arg `public.place_storefront_order(..., p_customer_gstin TEXT DEFAULT NULL)` with proportional post-discount GST calculation (`is_gst_registered`, `is_gst_inclusive`, CGST+SGST vs IGST) and PIN-prefix/state `shipping_zones` auto-matching.
+- Updated `public.generate_order_invoice(p_order_id UUID)` to output frontend-compatible snapshot keys (`product_name_snapshot`, `sku_snapshot`, `hsn_code_snapshot`, `taxable_value_inr`, `tax_rate_percent_snapshot`, `tax_amount_inr`, `line_total_inr`).
 
 ## Customer Module & Unified Auth Additions (`011_customer_module_and_unified_auth.sql`)
 - `public.customer_profiles`: added `avatar_url`, `terms_accepted_at`; updated `sync_my_customer_profile()` to block Admin/Staff UUIDs & trigger welcome notifications; added `trg_guard_customer_profile_self_update`.

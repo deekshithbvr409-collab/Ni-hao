@@ -15,6 +15,7 @@ import {
   getPaymentMetrics,
   listPayments,
   listRefunds,
+  triggerRazorpayRefund,
   updatePaymentRecordStatus,
   updateRefundStatus,
 } from "@/services/paymentService";
@@ -54,10 +55,16 @@ export function PaymentsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [methodFilter, setMethodFilter] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [reconciliationFilter, setReconciliationFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [feedback, setFeedback] = useState("");
+
+  const [rzpRefundTarget, setRzpRefundTarget] = useState(null);
+  const [rzpRefundForm, setRzpRefundForm] = useState({ amountInr: "", reason: "" });
 
   const [editingPayment, setEditingPayment] = useState(null);
   const [paymentForm, setPaymentForm] = useState({
@@ -88,7 +95,16 @@ export function PaymentsPage() {
     setError(null);
     try {
       const [payRes, metRes, refRes, ordRes] = await Promise.all([
-        listPayments({ search, status: statusFilter, method: methodFilter, page, pageSize }),
+        listPayments({
+          search,
+          status: statusFilter,
+          method: methodFilter,
+          fromDate,
+          toDate,
+          reconciliationStatus: reconciliationFilter,
+          page,
+          pageSize,
+        }),
         getPaymentMetrics(),
         listRefunds(),
         listOrders({ page: 1, pageSize: 50 }),
@@ -104,7 +120,7 @@ export function PaymentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, methodFilter, page]);
+  }, [search, statusFilter, methodFilter, fromDate, toDate, reconciliationFilter, page]);
 
   useEffect(() => {
     loadData();
@@ -196,6 +212,30 @@ export function PaymentsPage() {
     }
   };
 
+  const handleRazorpayRefund = async (e) => {
+    e.preventDefault();
+    if (!rzpRefundTarget) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await triggerRazorpayRefund({
+        orderId: rzpRefundTarget.order_id,
+        paymentRecordId: rzpRefundTarget.id,
+        amountInr: rzpRefundForm.amountInr,
+        reason: rzpRefundForm.reason,
+      });
+      setFeedback(
+        `Razorpay refund processed (${res?.razorpay_refund_id || "submitted"}) for ${rzpRefundTarget.orders?.order_number || rzpRefundTarget.order_id}.`,
+      );
+      setRzpRefundTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleExportCsv = () => {
     if (tab === "payments") {
       exportRowsToCsv(
@@ -245,8 +285,7 @@ export function PaymentsPage() {
           Payment Reconciliation & Gateway Scope
         </p>
         <p className="mt-1 text-[var(--text-muted)]">
-          Monitors Razorpay (UPI/Card/Netbanking) logs, Cash on Delivery (COD) collection, and refund records.
-          Automated Razorpay server-side webhooks & signature verification remain scheduled for Phase 5.
+          Monitors Razorpay (UPI/Card/Netbanking) server-verified captures, idempotent webhooks, Cash on Delivery (COD) collection, and Admin-only gateway refunds.
         </p>
       </div>
 
@@ -369,6 +408,42 @@ export function PaymentsPage() {
                 </option>
               ))}
             </SelectInput>
+            <SelectInput
+              value={reconciliationFilter}
+              onChange={(e) => {
+                setReconciliationFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-44"
+            >
+              <option value="">All Reconciliation</option>
+              <option value="reconciled">Reconciled</option>
+              <option value="awaiting_payment">Awaiting Payment</option>
+              <option value="cod_pending">COD Pending</option>
+              <option value="authorized_pending_capture">Authorized</option>
+              <option value="failed">Failed</option>
+              <option value="refunded">Refunded</option>
+            </SelectInput>
+            <TextInput
+              type="date"
+              aria-label="From Date"
+              value={fromDate}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setPage(1);
+              }}
+              className="w-40"
+            />
+            <TextInput
+              type="date"
+              aria-label="To Date"
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setPage(1);
+              }}
+              className="w-40"
+            />
           </div>
 
           <DataTable
@@ -417,10 +492,36 @@ export function PaymentsPage() {
                 header: "Gateway / Reference",
                 render: (r) => (
                   <div className="text-xs">
-                    <p className="font-medium">{r.gateway_name}</p>
-                    <p className="font-mono text-[var(--text-muted)]">
-                      {r.gateway_payment_id || r.gateway_order_id || "—"}
+                    <p className="font-medium">
+                      {r.gateway_name}{" "}
+                      {r.orders?.reconciliation_status && (
+                        <Badge
+                          variant={
+                            r.orders.reconciliation_status === "reconciled"
+                              ? "success"
+                              : r.orders.reconciliation_status === "failed" ||
+                                  r.orders.reconciliation_status === "mismatch"
+                                ? "error"
+                                : "muted"
+                          }
+                        >
+                          {r.orders.reconciliation_status}
+                        </Badge>
+                      )}
                     </p>
+                    {r.gateway_payment_id && (
+                      <p className="font-mono text-[var(--text-muted)]">
+                        Pay: {r.gateway_payment_id}
+                      </p>
+                    )}
+                    {r.gateway_order_id && (
+                      <p className="font-mono text-[var(--text-muted)]">
+                        Ord: {r.gateway_order_id}
+                      </p>
+                    )}
+                    {!r.gateway_payment_id && !r.gateway_order_id && (
+                      <p className="font-mono text-[var(--text-muted)]">—</p>
+                    )}
                   </div>
                 ),
               },
@@ -437,9 +538,26 @@ export function PaymentsPage() {
                 key: "actions",
                 header: "Action",
                 render: (r) => (
-                  <Button size="sm" variant="secondary" onClick={() => openPaymentModal(r)}>
-                    Reconcile
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => openPaymentModal(r)}>
+                      Reconcile
+                    </Button>
+                    {r.gateway_payment_id && r.payment_status === "captured" && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setRzpRefundTarget(r);
+                          setRzpRefundForm({
+                            amountInr: String(r.amount_inr || ""),
+                            reason: "",
+                          });
+                        }}
+                      >
+                        Razorpay Refund
+                      </Button>
+                    )}
+                  </div>
                 ),
               },
             ]}
@@ -665,6 +783,52 @@ export function PaymentsPage() {
               </Button>
               <Button type="submit" loading={saving}>
                 Update Refund
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Razorpay Live Refund Modal */}
+      <Modal
+        open={!!rzpRefundTarget}
+        onClose={() => setRzpRefundTarget(null)}
+        title={`Process Razorpay Refund — ${rzpRefundTarget?.orders?.order_number || ""}`}
+      >
+        {rzpRefundTarget && (
+          <form onSubmit={handleRazorpayRefund} className="space-y-4">
+            <div className="border border-[var(--border-line)] bg-[var(--bg-subtle)] p-3 text-xs">
+              <p>
+                <strong>Gateway Payment ID:</strong>{" "}
+                <span className="font-mono">{rzpRefundTarget.gateway_payment_id}</span>
+              </p>
+              <p className="mt-1">
+                <strong>Captured Amount:</strong> {formatInr(rzpRefundTarget.amount_inr)}
+              </p>
+            </div>
+            <TextInput
+              label="Refund Amount (INR) *"
+              type="number"
+              step="0.01"
+              min="1"
+              max={Number(rzpRefundTarget.amount_inr || 0)}
+              required
+              value={rzpRefundForm.amountInr}
+              onChange={(e) => setRzpRefundForm((p) => ({ ...p, amountInr: e.target.value }))}
+            />
+            <TextArea
+              label="Refund Reason *"
+              required
+              value={rzpRefundForm.reason}
+              onChange={(e) => setRzpRefundForm((p) => ({ ...p, reason: e.target.value }))}
+              placeholder="Customer return / cancelled before dispatch..."
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setRzpRefundTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={saving}>
+                Submit Razorpay Refund
               </Button>
             </div>
           </form>

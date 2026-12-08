@@ -333,10 +333,11 @@ export async function placeStorefrontOrder(payload) {
     p_notes: payload.notes || null,
     p_promo_code: payload.promo_code || null,
     p_idempotency_key: payload.idempotency_key || null,
+    p_customer_gstin: payload.customer_gstin || null,
   });
 
   if (error && /function public\.place_storefront_order/i.test(error.message || "")) {
-    const legacy = await client.rpc("place_storefront_order", {
+    const tenArg = await client.rpc("place_storefront_order", {
       p_customer_name: payload.customer_name,
       p_customer_email: payload.customer_email,
       p_customer_phone: payload.customer_phone,
@@ -345,12 +346,68 @@ export async function placeStorefrontOrder(payload) {
       p_items: payload.items,
       p_shipping_zone_id: payload.shipping_zone_id || null,
       p_notes: payload.notes || null,
+      p_promo_code: payload.promo_code || null,
+      p_idempotency_key: payload.idempotency_key || null,
     });
-    data = legacy.data;
-    error = legacy.error;
+    data = tenArg.data;
+    error = tenArg.error;
+
+    if (error && /function public\.place_storefront_order/i.test(error.message || "")) {
+      const legacy = await client.rpc("place_storefront_order", {
+        p_customer_name: payload.customer_name,
+        p_customer_email: payload.customer_email,
+        p_customer_phone: payload.customer_phone,
+        p_delivery_address: payload.delivery_address,
+        p_payment_method: payload.payment_method,
+        p_items: payload.items,
+        p_shipping_zone_id: payload.shipping_zone_id || null,
+        p_notes: payload.notes || null,
+      });
+      data = legacy.data;
+      error = legacy.error;
+    }
   }
 
   if (error) throw new Error(error.message);
+  return data;
+}
+
+async function extractFunctionError(error, fallbackMessage) {
+  if (!error) return null;
+  try {
+    const res = error.context;
+    if (res && typeof res.json === "function") {
+      const parsed = await res.json();
+      if (parsed?.error) return parsed.error;
+      if (parsed?.message) return parsed.message;
+    }
+  } catch {
+    // ignore JSON parse failure on non-JSON error responses
+  }
+  return error.message || fallbackMessage;
+}
+
+export async function createRazorpayOrder(payload) {
+  const client = getSupabaseClient();
+  const { data, error } = await client.functions.invoke("create-razorpay-order", {
+    body: payload,
+  });
+  if (error) {
+    throw new Error(await extractFunctionError(error, "Unable to initiate Razorpay checkout."));
+  }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+
+export async function verifyRazorpayPayment(payload) {
+  const client = getSupabaseClient();
+  const { data, error } = await client.functions.invoke("verify-razorpay-payment", {
+    body: payload,
+  });
+  if (error) {
+    throw new Error(await extractFunctionError(error, "Payment verification failed."));
+  }
+  if (data?.error) throw new Error(data.error);
   return data;
 }
 

@@ -1,5 +1,6 @@
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { isSchemaCacheError } from "@/lib/supabase/schemaHelpers";
+import { buildAppUrl } from "@/lib/utilities/appUrl";
 import { logActivity } from "@/services/activityService";
 
 const ADMIN_ROUTES = [
@@ -316,7 +317,7 @@ export async function signOutAdmin() {
 
 export async function sendAdminPasswordReset(email) {
   const client = getSupabaseClient();
-  const redirectTo = `${window.location.origin}/auth/callback?mode=recovery`;
+  const redirectTo = buildAppUrl("/auth/callback?mode=recovery");
   const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
     redirectTo,
   });

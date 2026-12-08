@@ -6,6 +6,9 @@ export async function listPayments({
   search = "",
   status = "",
   method = "",
+  fromDate = "",
+  toDate = "",
+  reconciliationStatus = "",
   page = 1,
   pageSize = 20,
 } = {}) {
@@ -13,7 +16,7 @@ export async function listPayments({
   let query = client
     .from("payment_records")
     .select(
-      "*, orders(id, order_number, customer_name_snapshot, customer_email_snapshot, total_amount_inr, order_status, payment_status)",
+      "*, orders(id, order_number, customer_name_snapshot, customer_email_snapshot, total_amount_inr, order_status, payment_status, reconciliation_status)",
       { count: "exact" },
     )
     .order("created_at", { ascending: false });
@@ -24,13 +27,39 @@ export async function listPayments({
   if (method) {
     query = query.eq("payment_method", method);
   }
+  if (fromDate) {
+    query = query.gte("created_at", `${fromDate}T00:00:00.000Z`);
+  }
+  if (toDate) {
+    query = query.lte("created_at", `${toDate}T23:59:59.999Z`);
+  }
 
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
-  const { data, error, count } = await query.range(from, to);
+  let { data, error, count } = await query.range(from, to);
+
+  if (error && isSchemaCacheError(error)) {
+    const fallback = await client
+      .from("payment_records")
+      .select(
+        "*, orders(id, order_number, customer_name_snapshot, customer_email_snapshot, total_amount_inr, order_status, payment_status)",
+        { count: "exact" },
+      )
+      .order("created_at", { ascending: false })
+      .range(from, to);
+    data = fallback.data;
+    error = fallback.error;
+    count = fallback.count;
+  }
+
   if (error) throw new Error(error.message);
 
   let rows = data || [];
+  if (reconciliationStatus) {
+    rows = rows.filter(
+      (r) => (r.orders?.reconciliation_status || "unreconciled") === reconciliationStatus,
+    );
+  }
   if (search.trim()) {
     const q = search.trim().toLowerCase();
     rows = rows.filter(
@@ -277,5 +306,44 @@ export async function updateRefundStatus(
   }
 
   await logActivity("update_refund_status", "refund_record", refundId, { refundStatus });
+  return data;
+}
+
+export async function listPaymentAttemptsForOrder(orderId) {
+  if (!orderId) return [];
+  const client = getSupabaseClient();
+  const { data, error } = await client
+    .from("payment_attempts")
+    .select("*")
+    .eq("order_id", orderId)
+    .order("created_at", { ascending: false });
+  if (error) {
+    if (isSchemaCacheError(error)) return [];
+    throw new Error(error.message);
+  }
+  return data || [];
+}
+
+export async function triggerRazorpayRefund({ orderId, paymentRecordId, amountInr, reason }) {
+  const client = getSupabaseClient();
+  const { data, error } = await client.functions.invoke("process-razorpay-refund", {
+    body: {
+      order_id: orderId,
+      payment_record_id: paymentRecordId,
+      refund_amount_inr: Number(amountInr),
+      reason: reason?.trim() || "Admin-initiated Razorpay refund",
+    },
+  });
+  if (error) {
+    let message = error.message || "Razorpay refund request failed.";
+    try {
+      const parsed = await error.context?.json?.();
+      if (parsed?.error) message = parsed.error;
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(message);
+  }
+  if (data?.error) throw new Error(data.error);
   return data;
 }

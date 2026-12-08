@@ -224,12 +224,20 @@ export function SettingsPage() {
           Compliance, Currency & Store Defaults
         </p>
 
-        <CheckboxInput
-          label="Business is GST Registered"
-          description="Enable only after verifying GST registration and GSTIN."
-          checked={form.is_gst_registered}
-          onChange={(e) => setForm((p) => ({ ...p, is_gst_registered: e.target.checked }))}
-        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <CheckboxInput
+            label="Business is GST Registered"
+            description="Enable only after verifying GST registration and GSTIN."
+            checked={form.is_gst_registered}
+            onChange={(e) => setForm((p) => ({ ...p, is_gst_registered: e.target.checked }))}
+          />
+          <CheckboxInput
+            label="Catalog Prices Include GST (Tax-Inclusive)"
+            description="When enabled, GST is back-calculated from selling price instead of added on top."
+            checked={Boolean(form.is_gst_inclusive)}
+            onChange={(e) => setForm((p) => ({ ...p, is_gst_inclusive: e.target.checked }))}
+          />
+        </div>
 
         <div className="grid gap-4 sm:grid-cols-3">
           <TextInput
@@ -355,7 +363,78 @@ export function SettingsPage() {
           </div>
 
           <div className="space-y-3 border border-[var(--border-line)] p-4">
-            <p className="text-xs font-bold uppercase tracking-[0.08em]">Payment & COD Policy</p>
+            <p className="text-xs font-bold uppercase tracking-[0.08em]">Payment & Razorpay Policy</p>
+            <CheckboxInput
+              label="Enable Razorpay Online Checkout"
+              checked={Boolean(form.operational_config?.payments?.razorpay_enabled)}
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  operational_config: {
+                    ...p.operational_config,
+                    payments: {
+                      ...p.operational_config.payments,
+                      razorpay_enabled: e.target.checked,
+                    },
+                  },
+                }))
+              }
+            />
+            <SelectInput
+              label="Razorpay Mode"
+              value={form.operational_config?.payments?.razorpay_mode || "test"}
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  operational_config: {
+                    ...p.operational_config,
+                    payments: {
+                      ...p.operational_config.payments,
+                      razorpay_mode: e.target.value,
+                    },
+                  },
+                }))
+              }
+            >
+              <option value="test">Test / Sandbox</option>
+              <option value="live">Live Production</option>
+            </SelectInput>
+            <TextInput
+              label="Razorpay Public Key ID"
+              placeholder="rzp_test_... or rzp_live_..."
+              value={form.operational_config?.payments?.razorpay_key_id || ""}
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  operational_config: {
+                    ...p.operational_config,
+                    payments: {
+                      ...p.operational_config.payments,
+                      razorpay_key_id: e.target.value.trim(),
+                    },
+                  },
+                }))
+              }
+            />
+            <CheckboxInput
+              label="Webhook Secret Configured in Edge Secrets"
+              checked={Boolean(form.operational_config?.payments?.webhook_configured)}
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  operational_config: {
+                    ...p.operational_config,
+                    payments: {
+                      ...p.operational_config.payments,
+                      webhook_configured: e.target.checked,
+                    },
+                  },
+                }))
+              }
+            />
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Never enter Razorpay Key Secret or Webhook Secret here; store secrets only via Supabase Edge Function secrets.
+            </p>
             <CheckboxInput
               label="Enable Cash on Delivery (COD)"
               checked={form.operational_config?.payments?.allow_cod}

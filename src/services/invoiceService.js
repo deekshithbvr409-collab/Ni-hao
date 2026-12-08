@@ -65,20 +65,38 @@ export function buildPrintableInvoiceHtml(invoice, settings = {}) {
   const addr = invoice.billing_address_snapshot || {};
   const isGst = Boolean(invoice.is_gst_invoice && invoice.seller_gstin_snapshot);
   const title = isGst ? "TAX INVOICE" : "BILL OF SUPPLY / ORDER RECEIPT";
+  const footerNote =
+    settings?.operational_config?.invoice?.footer_note ||
+    "Commercially packaged & shelf-stable international food order. Use Print -> Save as PDF in your browser dialog to download this document.";
 
   const rowsHtml = items
-    .map(
-      (item, idx) => `
+    .map((raw, idx) => {
+      const name = raw.product_name_snapshot || raw.product_name || "Item";
+      const sku = raw.sku_snapshot || raw.sku || "";
+      const variant = raw.variant_description_snapshot || raw.variant || "";
+      const hsn = raw.hsn_code_snapshot || raw.hsn_code || "—";
+      const qty = Number(raw.quantity || 0);
+      const unitPrice = Number(
+        raw.selling_price_inr_snapshot ?? raw.unit_price_inr ?? 0,
+      );
+      const taxable = Number(raw.taxable_value_inr ?? unitPrice * qty);
+      const taxRate = Number(raw.tax_rate_percent_snapshot ?? raw.tax_rate_percent ?? 0);
+      const taxAmt = Number(raw.tax_amount_inr || 0);
+      const lineTotal = Number(raw.line_total_inr || 0);
+
+      return `
       <tr>
         <td>${idx + 1}</td>
-        <td><strong>${escapeHtml(item.product_name_snapshot)}</strong><br/><span style="color:#666;font-size:11px;">${escapeHtml(item.sku_snapshot)} — ${escapeHtml(item.variant_description_snapshot)}</span></td>
-        <td style="text-align:right;">${escapeHtml(item.quantity)}</td>
-        <td style="text-align:right;">${escapeHtml(formatInr(item.selling_price_inr_snapshot))}</td>
-        <td style="text-align:right;">${escapeHtml(item.tax_rate_percent_snapshot || 0)}%</td>
-        <td style="text-align:right;">${escapeHtml(formatInr(item.tax_amount_inr || 0))}</td>
-        <td style="text-align:right;">${escapeHtml(formatInr(item.line_total_inr))}</td>
-      </tr>`,
-    )
+        <td><strong>${escapeHtml(name)}</strong><br/><span style="color:#666;font-size:11px;">${escapeHtml(sku)}${variant ? ` — ${escapeHtml(variant)}` : ""}</span></td>
+        <td>${escapeHtml(hsn)}</td>
+        <td style="text-align:right;">${escapeHtml(qty)}</td>
+        <td style="text-align:right;">${escapeHtml(formatInr(unitPrice))}</td>
+        <td style="text-align:right;">${escapeHtml(formatInr(taxable))}</td>
+        <td style="text-align:right;">${escapeHtml(taxRate)}%</td>
+        <td style="text-align:right;">${escapeHtml(formatInr(taxAmt))}</td>
+        <td style="text-align:right;">${escapeHtml(formatInr(lineTotal))}</td>
+      </tr>`;
+    })
     .join("");
 
   return `<!doctype html>
@@ -123,11 +141,13 @@ export function buildPrintableInvoiceHtml(invoice, settings = {}) {
       <p style="margin:2px 0 0;">${escapeHtml(invoice.customer_email_snapshot)}</p>
       <p style="margin:2px 0 0;">${escapeHtml(addr.address_line_1 || addr.line1 || "")} ${escapeHtml(addr.address_line_2 || addr.line2 || "")}</p>
       <p style="margin:2px 0 0;">${escapeHtml(addr.city || "")}, ${escapeHtml(addr.state || "")} — ${escapeHtml(addr.pincode || "")}</p>
+      ${invoice.customer_gstin_snapshot ? `<p style="margin:2px 0 0;"><strong>Customer GSTIN:</strong> ${escapeHtml(invoice.customer_gstin_snapshot)}</p>` : ""}
+      ${invoice.place_of_supply_state ? `<p style="margin:2px 0 0;"><strong>Place of Supply:</strong> ${escapeHtml(invoice.place_of_supply_state)}</p>` : ""}
     </div>
     <div>
       <div class="label">Seller Address</div>
       <p style="margin:6px 0 0;">${escapeHtml(settings.business_address || "Configured in Admin Settings")}</p>
-      <p style="margin:2px 0 0;">${escapeHtml(settings.business_city || "")} ${escapeHtml(settings.business_state || "")} ${escapeHtml(settings.business_pincode || "")}</p>
+      <p style="margin:2px 0 0;">${escapeHtml(settings.business_city || "")} ${escapeHtml(invoice.seller_state_snapshot || settings.business_state || "")} ${escapeHtml(settings.business_pincode || "")}</p>
       <p style="margin:2px 0 0;">${escapeHtml(settings.support_email || "")} ${settings.support_phone ? `| ${escapeHtml(settings.support_phone)}` : ""}</p>
     </div>
   </div>
@@ -136,8 +156,10 @@ export function buildPrintableInvoiceHtml(invoice, settings = {}) {
       <tr>
         <th>#</th>
         <th>Item & SKU</th>
+        <th>HSN</th>
         <th style="text-align:right;">Qty</th>
         <th style="text-align:right;">Rate</th>
+        <th style="text-align:right;">Taxable</th>
         <th style="text-align:right;">Tax %</th>
         <th style="text-align:right;">Tax Amt</th>
         <th style="text-align:right;">Total</th>
@@ -161,10 +183,23 @@ export function buildPrintableInvoiceHtml(invoice, settings = {}) {
     <tr><td>Grand Total</td><td style="text-align:right;">${escapeHtml(formatInr(invoice.total_amount_inr))}</td></tr>
   </table>
   <div class="footer">
-    Commercially packaged & shelf-stable international food order. Use Print &rarr; Save as PDF in your browser dialog to download this document.
+    ${escapeHtml(footerNote)}
   </div>
 </body>
 </html>`;
+}
+
+export function downloadInvoiceDocument(invoice, settings) {
+  const html = buildPrintableInvoiceHtml(invoice, settings);
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${invoice.invoice_number || "nihao-invoice"}.html`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export function printInvoiceDocument(invoice, settings) {

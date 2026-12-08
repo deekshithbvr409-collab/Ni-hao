@@ -22,6 +22,10 @@ export const DEFAULT_OPERATIONAL_CONFIG = {
     allow_cod: true,
     allow_upi_card: true,
     cod_max_order_inr: 5000,
+    razorpay_enabled: false,
+    razorpay_mode: "test",
+    razorpay_key_id: "",
+    webhook_configured: false,
   },
   shipping: {
     default_courier_provider: "Delhivery",
@@ -75,9 +79,21 @@ export async function updateWebsiteSettings(payload, actorId) {
     updated_by: actorId || null,
   };
 
-  const fullRow = payload.operational_config
-    ? { ...baseRow, operational_config: payload.operational_config }
-    : baseRow;
+  const normalizedOps = payload.operational_config
+    ? {
+        ...payload.operational_config,
+        payment_razorpay_configured: Boolean(
+          payload.operational_config?.payments?.razorpay_enabled,
+        ),
+        payment_cod_enabled: payload.operational_config?.payments?.allow_cod !== false,
+      }
+    : undefined;
+
+  const fullRow = {
+    ...baseRow,
+    is_gst_inclusive: Boolean(payload.is_gst_inclusive),
+    ...(normalizedOps ? { operational_config: normalizedOps } : {}),
+  };
 
   let { data, error } = await client.from("website_settings").upsert(fullRow).select().single();
   if (error && isSchemaCacheError(error)) {

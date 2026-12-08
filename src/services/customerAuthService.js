@@ -1,9 +1,9 @@
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { isSchemaCacheError } from "@/lib/supabase/schemaHelpers";
+import { buildAppUrl } from "@/lib/utilities/appUrl";
 
 export function getEmailRedirectUrl(path = "/auth/callback") {
-  if (typeof window === "undefined") return path;
-  return `${window.location.origin}${path}`;
+  return buildAppUrl(path);
 }
 
 export function formatCustomerAuthError(err, fallback = "Authentication failed.") {

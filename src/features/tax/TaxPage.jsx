@@ -151,8 +151,10 @@ export function TaxPage() {
           )}
         </p>
         <p className="mt-1 text-[var(--text-muted)]">
-          Historical orders preserve tax snapshots at purchase time. Do not claim GST-compliant
-          invoicing until registration details are confirmed by a tax professional.
+          Seller Origin State: <strong>{settings?.business_state || "Not set"}</strong> · Pricing
+          Mode:{" "}
+          <strong>{settings?.is_gst_inclusive ? "GST-Inclusive" : "GST-Exclusive"}</strong>.
+          Historical orders preserve tax snapshots at purchase time.
         </p>
       </div>
 
@@ -251,6 +253,30 @@ export function TaxPage() {
               value={form.hsn_code}
               onChange={(e) => setForm((p) => ({ ...p, hsn_code: e.target.value }))}
             />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="editorial-label text-[var(--text-muted)]">GST Slab Presets:</span>
+            {[0, 5, 12, 18, 28].map((slab) => (
+              <Button
+                key={slab}
+                type="button"
+                size="sm"
+                variant={Number(form.total_rate_percent) === slab ? "primary" : "secondary"}
+                onClick={() =>
+                  setForm((p) => ({
+                    ...p,
+                    total_rate_percent: String(slab),
+                    cgst_percent: (slab / 2).toFixed(2),
+                    sgst_percent: (slab / 2).toFixed(2),
+                    igst_percent: String(slab),
+                    tax_type: slab === 0 ? "exempt" : "cgst_sgst",
+                  }))
+                }
+              >
+                {slab}%
+              </Button>
+            ))}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-4">

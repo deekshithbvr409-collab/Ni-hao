@@ -18,6 +18,12 @@ import { CheckboxInput, SelectInput, TextArea, TextInput } from "@/components/fo
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/features/authentication/AuthContext";
 import { formatInr } from "@/lib/utilities/format";
+import {
+  calculateGstOrderBreakdown,
+  isValidGstin,
+  matchShippingZone,
+} from "@/lib/utilities/gstCalculator";
+import { loadRazorpayCheckoutScript } from "@/lib/utilities/razorpayLoader";
 import { validateAddressInput } from "@/lib/validation/validators";
 import {
   fetchCustomerAddresses,
@@ -25,9 +31,11 @@ import {
 } from "@/services/customerAuthService";
 import { validatePromoCodeForSubtotal } from "@/services/customerPortalService";
 import {
+  createRazorpayOrder,
   fetchActiveShippingZones,
   fetchStorefrontSettings,
   placeStorefrontOrder,
+  verifyRazorpayPayment,
 } from "@/services/storefrontService";
 
 function makeIdempotencyKey() {
@@ -80,6 +88,7 @@ export function CheckoutPage({ cartOnly = false }) {
     pincode: "",
     address_type: "Home",
     payment_method: "razorpay_upi",
+    customer_gstin: "",
     notes: "",
   });
 
@@ -93,6 +102,18 @@ export function CheckoutPage({ cartOnly = false }) {
       setSettings(st);
     });
   }, []);
+
+  useEffect(() => {
+    if (!zones.length) return;
+    const matched = matchShippingZone({
+      zones,
+      pincode: form.pincode,
+      state: form.state,
+    });
+    if (matched && matched.id !== selectedZoneId) {
+      setSelectedZoneId(matched.id);
+    }
+  }, [zones, form.pincode, form.state, selectedZoneId]);
 
   const applyAddressToForm = (addr) => {
     if (!addr) return;
@@ -134,15 +155,21 @@ export function CheckoutPage({ cartOnly = false }) {
   }, [user, isCustomer, customerProfile]);
 
   const promoDiscount = appliedPromo ? appliedPromo.discountAmount : 0;
-  const discountedSubtotal = Math.max(0, subtotalInr - promoDiscount);
+  const gstBreakdown = useMemo(
+    () =>
+      calculateGstOrderBreakdown({
+        items,
+        discountAmountInr: promoDiscount,
+        isGstRegistered: Boolean(settings?.is_gst_registered),
+        isGstInclusive: Boolean(settings?.is_gst_inclusive),
+        sellerState: settings?.business_state,
+        customerState: form.state,
+      }),
+    [items, promoDiscount, settings, form.state],
+  );
 
-  const estimatedTax = useMemo(() => {
-    return items.reduce((sum, item) => {
-      const rate = Number(item.tax_rate_percent || 0);
-      const lineTotal = Number(item.selling_price_inr || 0) * Number(item.quantity || 0);
-      return sum + Number(((lineTotal * rate) / 100).toFixed(2));
-    }, 0);
-  }, [items]);
+  const discountedSubtotal = Math.max(0, subtotalInr - promoDiscount);
+  const estimatedTax = gstBreakdown.taxTotal;
 
   const activeZone = zones.find((z) => z.id === selectedZoneId);
   const shippingCharge = activeZone
@@ -157,9 +184,21 @@ export function CheckoutPage({ cartOnly = false }) {
           : settings?.default_shipping_charge_inr || 0,
       );
 
-  const grandTotal = Math.max(0, discountedSubtotal + shippingCharge + estimatedTax);
-  const razorpayConfigured = Boolean(settings?.operational_config?.payment_razorpay_configured);
-  const codEnabled = settings?.operational_config?.payment_cod_enabled !== false;
+  const grandTotal = Math.max(0, gstBreakdown.subtotalTaxable + estimatedTax + shippingCharge);
+  const razorpayKeyId =
+    import.meta.env.VITE_RAZORPAY_KEY_ID ||
+    settings?.operational_config?.payments?.razorpay_key_id ||
+    "";
+  const razorpayConfigured = Boolean(
+    (settings?.operational_config?.payments?.razorpay_enabled ||
+      settings?.operational_config?.payment_razorpay_configured) &&
+      razorpayKeyId,
+  );
+  const codMaxOrderInr = Number(settings?.operational_config?.payments?.cod_max_order_inr ?? 5000);
+  const codAllowedBySettings =
+    settings?.operational_config?.payments?.allow_cod !== false &&
+    settings?.operational_config?.payment_cod_enabled !== false;
+  const codEnabled = codAllowedBySettings && (codMaxOrderInr <= 0 || grandTotal <= codMaxOrderInr);
 
   const handleApplyPromo = async () => {
     setPromoError(null);
@@ -189,6 +228,9 @@ export function CheckoutPage({ cartOnly = false }) {
     }
 
     const errs = validateAddressInput(form);
+    if (form.customer_gstin.trim() && !isValidGstin(form.customer_gstin)) {
+      errs.customer_gstin = "Enter a valid 15-character Indian GSTIN or leave blank.";
+    }
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) {
       setError("Fix the highlighted delivery address fields before placing your order.");
@@ -208,7 +250,7 @@ export function CheckoutPage({ cartOnly = false }) {
         }).catch(() => {});
       }
 
-      const order = await placeStorefrontOrder({
+      const orderPayload = {
         customer_name: form.recipient_name.trim(),
         customer_email: user.email,
         customer_phone: form.phone.trim(),
@@ -232,7 +274,72 @@ export function CheckoutPage({ cartOnly = false }) {
         notes: form.notes.trim() || null,
         promo_code: appliedPromo?.code || null,
         idempotency_key: idempotencyKey,
-      });
+        customer_gstin: form.customer_gstin.trim().toUpperCase() || null,
+      };
+
+      if (form.payment_method !== "cod" && razorpayConfigured) {
+        const RazorpayCtor = await loadRazorpayCheckoutScript();
+        const rzpSession = await createRazorpayOrder(orderPayload);
+
+        await new Promise((resolve, reject) => {
+          const rzp = new RazorpayCtor({
+            key: rzpSession.key_id || razorpayKeyId,
+            amount: rzpSession.amount_paise,
+            currency: rzpSession.currency || "INR",
+            name: settings?.brand_name || "Ni Hao",
+            description: `Order ${rzpSession.order?.order_number || ""}`,
+            order_id: rzpSession.razorpay_order_id,
+            prefill: {
+              name: form.recipient_name.trim(),
+              email: user.email || "",
+              contact: form.phone.trim(),
+            },
+            notes: {
+              order_id: rzpSession.order?.id || "",
+              order_number: rzpSession.order?.order_number || "",
+            },
+            theme: { color: "#101010" },
+            handler: async (response) => {
+              try {
+                const verified = await verifyRazorpayPayment({
+                  order_id: rzpSession.order?.id,
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature: response.razorpay_signature,
+                });
+                setConfirmedOrder(verified.order || rzpSession.order);
+                setIdempotencyKey(makeIdempotencyKey());
+                await clearCart();
+                resolve();
+              } catch (verifyErr) {
+                reject(verifyErr);
+              }
+            },
+            modal: {
+              ondismiss: () => {
+                reject(
+                  new Error(
+                    `Payment cancelled before completion. Order ${rzpSession.order?.order_number || ""} is saved as pending; click Confirm & Place Order again to retry.`,
+                  ),
+                );
+              },
+            },
+          });
+
+          rzp.on("payment.failed", (resp) => {
+            const msg =
+              resp?.error?.description ||
+              resp?.error?.reason ||
+              "Razorpay payment failed. Please retry.";
+            reject(new Error(msg));
+          });
+
+          rzp.open();
+        });
+        return;
+      }
+
+      const order = await placeStorefrontOrder(orderPayload);
 
       setConfirmedOrder(order);
       setIdempotencyKey(makeIdempotencyKey());
@@ -567,12 +674,23 @@ export function CheckoutPage({ cartOnly = false }) {
                 </div>
               )}
 
-              <TextArea
-                label="Delivery Notes (Optional)"
-                rows={2}
-                value={form.notes}
-                onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
-              />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextInput
+                  label="Customer GSTIN (Optional for B2B Tax Invoice)"
+                  placeholder="e.g. 29ABCDE1234F1Z5"
+                  value={form.customer_gstin}
+                  error={fieldErrors.customer_gstin}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, customer_gstin: e.target.value.toUpperCase() }))
+                  }
+                />
+                <TextArea
+                  label="Delivery Notes (Optional)"
+                  rows={2}
+                  value={form.notes}
+                  onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+                />
+              </div>
             </form>
           )}
         </div>
@@ -637,10 +755,35 @@ export function CheckoutPage({ cartOnly = false }) {
                 <span className="text-[var(--text-muted)]">Delivery Charge</span>
                 <span>{shippingCharge === 0 ? "Free / ₹0" : formatInr(shippingCharge)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--text-muted)]">Estimated GST</span>
-                <span>{formatInr(estimatedTax)}</span>
-              </div>
+              {settings?.is_gst_registered ? (
+                !gstBreakdown.isInterState ? (
+                  <>
+                    <div className="flex justify-between text-xs text-[var(--text-muted)]">
+                      <span>CGST (Intra-State)</span>
+                      <span>{formatInr(gstBreakdown.cgstTotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-xs text-[var(--text-muted)]">
+                      <span>SGST (Intra-State)</span>
+                      <span>{formatInr(gstBreakdown.sgstTotal)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between text-xs text-[var(--text-muted)]">
+                    <span>IGST (Inter-State)</span>
+                    <span>{formatInr(gstBreakdown.igstTotal)}</span>
+                  </div>
+                )
+              ) : (
+                <div className="flex justify-between text-xs text-[var(--text-muted)]">
+                  <span>GST (Non-GST Seller)</span>
+                  <span>{formatInr(0)}</span>
+                </div>
+              )}
+              {settings?.is_gst_registered && settings?.is_gst_inclusive && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Prices shown are GST-inclusive; tax component is included in item prices.
+                </p>
+              )}
               <div className="flex justify-between border-t border-[var(--border-line)] pt-2 text-base font-extrabold">
                 <span>Total Payable</span>
                 <span>{formatInr(grandTotal)}</span>

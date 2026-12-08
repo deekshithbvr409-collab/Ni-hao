@@ -19,4 +19,8 @@ Ni Hao operates three distinct application workspaces sharing one Supabase Postg
 ## 3. RBAC & Security Architecture
 - **Staff RBAC Precedence (`staffPermissions.js` & SQL `staff_has_permission`):** `REVOKE > GRANT > ROLE`.
 - **Anti-Escalation Triggers:** `trg_guard_staff_profile_self_update` and `trg_guard_customer_profile_self_update` prevent privilege escalation or status self-modification via direct REST calls.
-- **Payment Exclusion & Honesty:** Staff RBAC excludes payment capture/refund writes. Online checkout (UPI/Card/NetBanking) requires live Razorpay server secret/webhook configuration before auto-marking `payment_status = 'paid'`.
+- **Payment Exclusion & Honesty:** Staff RBAC excludes payment capture/refund writes.
+- **Phase 5 Razorpay, GST & Invoicing Architecture:**
+  - **Edge Functions (`supabase/functions/`):** `create-razorpay-order` (Customer-only, creates/retries internal order + Razorpay order), `verify-razorpay-payment` (HMAC-SHA256 + Razorpay `GET /v1/payments/{id}` check + transitions order to `confirmed` + triggers `generate_order_invoice`), `razorpay-webhook` (idempotent `payment_webhook_events` deduplication), and `process-razorpay-refund` (Admin-only Razorpay refund + `refund_records`).
+  - **GST & Shipping Engine:** `gstCalculator.js` mirrors PostgreSQL `place_storefront_order()` (`012`): `0/5/12/18/28%` slabs, inclusive/exclusive calculation, proportional post-discount allocation, intra-state CGST+SGST vs inter-state IGST, `hsn_code` snapshots, optional `customer_gstin`, and PIN-prefix/state `shipping_zones` auto-matching.
+  - **Canonical Production URLs:** `appUrl.js` (`getAppBaseUrl`, `buildAppUrl`) resolves `VITE_APP_URL` with `window.location.origin` fallback for all auth redirects.

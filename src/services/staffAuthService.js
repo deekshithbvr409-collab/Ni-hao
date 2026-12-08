@@ -1,5 +1,6 @@
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { isSchemaCacheError } from "@/lib/supabase/schemaHelpers";
+import { buildAppUrl } from "@/lib/utilities/appUrl";
 import { safeSupabaseSignOut } from "@/services/authService";
 
 function formatStaffAuthError(err, fallback) {
@@ -140,7 +141,7 @@ export async function signOutStaff() {
 
 export async function sendStaffPasswordReset(email) {
   const client = getSupabaseClient();
-  const redirectTo = `${window.location.origin}/auth/callback?next=/staff/reset-password&mode=recovery`;
+  const redirectTo = buildAppUrl("/auth/callback?next=/staff/reset-password&mode=recovery");
   const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
     redirectTo,
   });

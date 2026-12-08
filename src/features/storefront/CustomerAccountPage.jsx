@@ -278,6 +278,10 @@ export function CustomerAccountPage() {
       issued_at: ord.created_at,
       is_gst_invoice: Boolean(settings?.is_gst_registered && settings?.gstin),
       seller_gstin_snapshot: settings?.gstin || null,
+      seller_state_snapshot: settings?.business_state || null,
+      customer_gstin_snapshot: ord.customer_gstin || null,
+      place_of_supply_state:
+        ord.place_of_supply_state || ord.delivery_address_snapshot?.state || null,
       customer_name_snapshot: ord.customer_name_snapshot,
       customer_email_snapshot: ord.customer_email_snapshot,
       billing_address_snapshot: ord.delivery_address_snapshot,
@@ -287,7 +291,7 @@ export function CustomerAccountPage() {
       cgst_amount_inr: ord.cgst_amount_inr,
       sgst_amount_inr: ord.sgst_amount_inr,
       igst_amount_inr: ord.igst_amount_inr,
-      tax_amount_inr: ord.tax_amount_inr,
+      total_tax_inr: ord.tax_amount_inr,
       total_amount_inr: ord.total_amount_inr,
       line_items_snapshot: ord.order_items || [],
     };
